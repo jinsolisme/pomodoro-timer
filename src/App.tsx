@@ -22,6 +22,7 @@ type SessionPage = {
   title: string;
   body: string;
   promptNumber?: number;
+  promptDraftId?: string;
 };
 
 function createPromptDraft(text = ''): PromptDraft {
@@ -38,13 +39,14 @@ function pad(n: number) {
   return String(n).padStart(2, '0');
 }
 
-function buildSessionPages(promptTexts: string[]): SessionPage[] {
-  const promptPages = promptTexts.map((text, index) => ({
+function buildSessionPages(promptDrafts: PromptDraft[]): SessionPage[] {
+  const promptPages = promptDrafts.map((draft, index) => ({
     id: `prompt-page-${index + 1}`,
     kind: 'prompt' as const,
     title: `발제문 ${index + 1}`,
-    body: text,
+    body: draft.text,
     promptNumber: index + 1,
+    promptDraftId: draft.id,
   }));
 
   return [
@@ -76,6 +78,7 @@ export default function App() {
   const [backgroundSource, setBackgroundSource] = useState<string | null>(null);
   const [draggedPromptId, setDraggedPromptId] = useState<string | null>(null);
   const [dropTargetPromptId, setDropTargetPromptId] = useState<string | null>(null);
+  const [editingPromptPageId, setEditingPromptPageId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadedBackgroundUrlRef = useRef<string | null>(null);
 
@@ -200,12 +203,13 @@ export default function App() {
 
   const startSession = useCallback(() => {
     const normalizedPrompts = promptDrafts
-      .map((draft) => draft.text.trim())
-      .filter((text) => text.length > 0);
+      .map((draft) => ({ ...draft, text: draft.text.trim() }))
+      .filter((draft) => draft.text.length > 0);
 
     const pages = buildSessionPages(normalizedPrompts);
     setSessionPages(pages);
     setCurrentPageIndex(0);
+    setEditingPromptPageId(null);
     resetTimerPanel();
     setViewMode('session');
   }, [promptDrafts, resetTimerPanel]);
@@ -217,6 +221,7 @@ export default function App() {
       }
 
       resetTimerPanel();
+      setEditingPromptPageId(null);
       setCurrentPageIndex(nextIndex);
     },
     [resetTimerPanel, sessionPages.length],
@@ -224,6 +229,7 @@ export default function App() {
 
   const returnToSetup = useCallback(() => {
     resetTimerPanel();
+    setEditingPromptPageId(null);
     setViewMode('setup');
     setCurrentPageIndex(0);
   }, [resetTimerPanel]);
@@ -243,6 +249,15 @@ export default function App() {
     uploadedBackgroundUrlRef.current = nextUrl;
     setBackgroundSource(nextUrl);
     event.target.value = '';
+  }, []);
+
+  const handleSessionPromptBodyChange = useCallback((pageId: string, draftId: string, nextText: string) => {
+    setSessionPages((prev) =>
+      prev.map((page) => (page.id === pageId ? { ...page, body: nextText } : page)),
+    );
+    setPromptDrafts((prev) =>
+      prev.map((draft) => (draft.id === draftId ? { ...draft, text: nextText } : draft)),
+    );
   }, []);
 
   const currentPage = sessionPages[currentPageIndex] ?? null;
@@ -422,11 +437,37 @@ export default function App() {
               )}
 
               {currentPage.body ? (
-                <p className="session-copy max-w-[68ch] text-xl leading-9 sm:text-2xl sm:leading-10">
-                  <span className={`${blackHighlightBodyClassName} text-white`}>
-                    {currentPage.body}
-                  </span>
-                </p>
+                currentPage.kind === 'prompt' && currentPage.promptDraftId && editingPromptPageId === currentPage.id ? (
+                  <div className="max-w-[68ch]">
+                    <Textarea
+                      value={currentPage.body}
+                      onChange={(event) =>
+                        handleSessionPromptBodyChange(
+                          currentPage.id,
+                          currentPage.promptDraftId!,
+                          event.target.value,
+                        )}
+                      onBlur={() => setEditingPromptPageId(null)}
+                      autoFocus
+                      rows={6}
+                      className="min-h-[11rem] rounded-none border-transparent bg-black px-3 py-2 text-xl leading-9 text-white shadow-none focus-visible:border-transparent focus-visible:ring-0 sm:text-2xl sm:leading-10"
+                    />
+                  </div>
+                ) : (
+                  <p className="session-copy max-w-[68ch] text-xl leading-9 sm:text-2xl sm:leading-10">
+                    <button
+                      type="button"
+                      className={`${blackHighlightBodyClassName} cursor-text text-left text-white`}
+                      onClick={() => {
+                        if (currentPage.kind === 'prompt') {
+                          setEditingPromptPageId(currentPage.id);
+                        }
+                      }}
+                    >
+                      {currentPage.body}
+                    </button>
+                  </p>
+                )
               ) : null}
             </div>
 
@@ -434,6 +475,7 @@ export default function App() {
               <Button
                 type="button"
                 variant="outline"
+                className="border-transparent bg-background/35 shadow-none backdrop-blur-sm hover:bg-background/50"
                 onClick={() => {
                   if (currentPageIndex === 0) {
                     returnToSetup();
@@ -448,6 +490,8 @@ export default function App() {
 
               <Button
                 type="button"
+                variant="outline"
+                className="border-transparent bg-background/35 shadow-none backdrop-blur-sm hover:bg-background/50"
                 onClick={() => goToPage(currentPageIndex + 1)}
                 disabled={currentPageIndex === sessionPages.length - 1}
               >

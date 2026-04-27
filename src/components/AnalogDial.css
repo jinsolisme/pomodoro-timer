@@ -22,7 +22,7 @@
 }
 
 .dial-sector {
-  fill: #c42218;
+  fill: var(--dial-sector);
 }
 
 .dial-tick {

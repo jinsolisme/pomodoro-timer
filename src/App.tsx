@@ -1,366 +1,111 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { GripVertical, ImagePlus, Minus, Plus } from 'lucide-react';
 import { AnalogDial } from './components/AnalogDial';
-import { ResetButton } from './components/ResetButton';
+import { Button } from './components/ui/button';
+import { Card, CardContent, CardFooter } from './components/ui/card';
+import { Textarea } from './components/ui/textarea';
 import { useTimer } from './hooks/useTimer';
-import type { TimerState } from './hooks/useTimer';
-import { installAudioUnlock } from './utils/sound';
+import { cn } from './lib/utils';
 import './styles/app.css';
+import { installAudioUnlock } from './utils/sound';
+
+type ViewMode = 'setup' | 'session';
+
+type PromptDraft = {
+  id: string;
+  text: string;
+};
+
+type SessionPage = {
+  id: string;
+  kind: 'welcome' | 'prompt' | 'closing';
+  title: string;
+  body: string;
+  promptNumber?: number;
+};
+
+function createPromptDraft(text = ''): PromptDraft {
+  return {
+    id:
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `prompt-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    text,
+  };
+}
 
 function pad(n: number) {
   return String(n).padStart(2, '0');
 }
 
-const FLIP_DURATION_MS = 360;
-const THEME_STORAGE_KEY = 'pomodoro-theme';
+function buildSessionPages(promptTexts: string[]): SessionPage[] {
+  const promptPages = promptTexts.map((text, index) => ({
+    id: `prompt-page-${index + 1}`,
+    kind: 'prompt' as const,
+    title: `발제문 ${index + 1}`,
+    body: text,
+    promptNumber: index + 1,
+  }));
 
-type ThemeMode = 'dark' | 'light';
-
-function toFlipUnits(value: string, splitDigits: boolean): string[] {
-  if (!splitDigits) {
-    return [value];
-  }
-
-  const normalized = value.length >= 2 ? value.slice(-2) : value.padStart(2, '0');
-  return [normalized[0] ?? '0', normalized[1] ?? '0'];
-}
-
-function usePrefersReducedMotion() {
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !('matchMedia' in window)) {
-      return;
-    }
-
-    const mediaQueryList = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const updatePreference = () => setPrefersReducedMotion(mediaQueryList.matches);
-
-    updatePreference();
-    mediaQueryList.addEventListener('change', updatePreference);
-
-    return () => {
-      mediaQueryList.removeEventListener('change', updatePreference);
-    };
-  }, []);
-
-  return prefersReducedMotion;
-}
-
-function FlipBox({
-  value,
-  wide = false,
-  animate = true,
-  plain = false,
-  splitDigits = false,
-}: {
-  value: string;
-  wide?: boolean;
-  animate?: boolean;
-  plain?: boolean;
-  splitDigits?: boolean;
-}) {
-  const [displayUnits, setDisplayUnits] = useState(() => toFlipUnits(value, splitDigits));
-  const [incomingUnits, setIncomingUnits] = useState(() => toFlipUnits(value, splitDigits));
-  const [flippingUnits, setFlippingUnits] = useState(() =>
-    toFlipUnits(value, splitDigits).map(() => false),
-  );
-  const displayUnitsRef = useRef(displayUnits);
-  const incomingUnitsRef = useRef(incomingUnits);
-  const flippingUnitsRef = useRef(flippingUnits);
-  const flipTimersRef = useRef<Array<ReturnType<typeof setTimeout> | null>>(
-    toFlipUnits(value, splitDigits).map(() => null),
-  );
-
-  const clearFlipTimer = useCallback((index: number) => {
-    if (flipTimersRef.current[index] !== null) {
-      clearTimeout(flipTimersRef.current[index]);
-      flipTimersRef.current[index] = null;
-    }
-  }, []);
-
-  const clearAllFlipTimers = useCallback(() => {
-    for (let index = 0; index < flipTimersRef.current.length; index += 1) {
-      clearFlipTimer(index);
-    }
-  }, [clearFlipTimer]);
-
-  const commitUnitsImmediately = useCallback(
-    (nextUnits: string[]) => {
-      clearAllFlipTimers();
-      flipTimersRef.current = nextUnits.map(() => null);
-
-      const resetFlippingUnits = nextUnits.map(() => false);
-      displayUnitsRef.current = [...nextUnits];
-      incomingUnitsRef.current = [...nextUnits];
-      flippingUnitsRef.current = resetFlippingUnits;
-
-      setDisplayUnits([...nextUnits]);
-      setIncomingUnits([...nextUnits]);
-      setFlippingUnits(resetFlippingUnits);
+  return [
+    {
+      id: 'welcome',
+      kind: 'welcome',
+      title: '환영합니다',
+      body: '',
     },
-    [clearAllFlipTimers],
-  );
-
-  const startFlipAt = useCallback(
-    (index: number, nextUnit: string) => {
-      if (nextUnit === displayUnitsRef.current[index]) {
-        return;
-      }
-
-      clearFlipTimer(index);
-
-      setIncomingUnits((prev) => {
-        const next = [...prev];
-        next[index] = nextUnit;
-        incomingUnitsRef.current = next;
-        return next;
-      });
-
-      setFlippingUnits((prev) => {
-        const next = [...prev];
-        next[index] = true;
-        flippingUnitsRef.current = next;
-        return next;
-      });
-
-      flipTimersRef.current[index] = setTimeout(() => {
-        setDisplayUnits((prev) => {
-          const next = [...prev];
-          next[index] = nextUnit;
-          displayUnitsRef.current = next;
-          return next;
-        });
-
-        setIncomingUnits((prev) => {
-          const next = [...prev];
-          next[index] = nextUnit;
-          incomingUnitsRef.current = next;
-          return next;
-        });
-
-        setFlippingUnits((prev) => {
-          const next = [...prev];
-          next[index] = false;
-          flippingUnitsRef.current = next;
-          return next;
-        });
-
-        flipTimersRef.current[index] = null;
-      }, FLIP_DURATION_MS);
+    ...promptPages,
+    {
+      id: 'closing',
+      kind: 'closing',
+      title: '마무리',
+      body: '',
     },
-    [clearFlipTimer],
-  );
-
-  useEffect(() => {
-    const scheduleId = window.setTimeout(() => {
-      const nextUnits = toFlipUnits(value, splitDigits);
-      if (nextUnits.length !== displayUnitsRef.current.length) {
-        commitUnitsImmediately(nextUnits);
-      }
-    }, 0);
-
-    return () => {
-      window.clearTimeout(scheduleId);
-    };
-  }, [value, splitDigits, commitUnitsImmediately]);
-
-  useEffect(() => {
-    const scheduleId = window.setTimeout(() => {
-      const nextUnits = toFlipUnits(value, splitDigits);
-
-      if (!animate) {
-        const hasDiff = nextUnits.some(
-          (unit, index) => unit !== displayUnitsRef.current[index] || flippingUnitsRef.current[index],
-        );
-        if (hasDiff) {
-          commitUnitsImmediately(nextUnits);
-        }
-        return;
-      }
-
-      nextUnits.forEach((unit, index) => {
-        if (flippingUnitsRef.current[index]) {
-          return;
-        }
-        if (unit === displayUnitsRef.current[index]) {
-          return;
-        }
-        startFlipAt(index, unit);
-      });
-    }, 0);
-
-    return () => {
-      window.clearTimeout(scheduleId);
-    };
-  }, [value, animate, splitDigits, flippingUnits, startFlipAt, commitUnitsImmediately]);
-
-  useEffect(() => {
-    return () => {
-      clearAllFlipTimers();
-    };
-  }, [clearAllFlipTimers]);
-
-  if (plain) {
-    return (
-      <div className={`flip-box flip-box--plain${wide ? ' flip-box--wide' : ''}`}>
-        {value}
-      </div>
-    );
-  }
-
-  const isAnyFlipping = flippingUnits.some(Boolean);
-  const rootClassName = `flip-box${wide ? ' flip-box--wide' : ''}${splitDigits ? ' flip-box--split' : ''}${isAnyFlipping ? ' is-flipping' : ''}`;
-
-  if (splitDigits) {
-    return (
-      <div className={rootClassName}>
-        <div className="flip-box__digit-track">
-          {displayUnits.map((displayUnit, index) => {
-            const incomingUnit = incomingUnits[index] ?? displayUnit;
-            const isDigitFlipping = flippingUnits[index] ?? false;
-
-            return (
-              <div className={`flip-box__digit${isDigitFlipping ? ' is-flipping' : ''}`} key={index}>
-                <div className="flip-box__digit-half flip-box__digit-half--top">
-                  <span>{displayUnit}</span>
-                </div>
-                <div className="flip-box__digit-half flip-box__digit-half--bottom">
-                  <span>{displayUnit}</span>
-                </div>
-                {isDigitFlipping ? (
-                  <>
-                    <div className="flip-box__digit-flap flip-box__digit-flap--top">
-                      <span>{displayUnit}</span>
-                    </div>
-                    <div className="flip-box__digit-flap flip-box__digit-flap--bottom">
-                      <span>{incomingUnit}</span>
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  const displayValue = displayUnits[0] ?? value;
-  const incomingValue = incomingUnits[0] ?? displayValue;
-
-  return (
-    <div className={rootClassName}>
-      <div className="flip-box__half flip-box__half--top">
-        <span>{displayValue}</span>
-      </div>
-      <div className="flip-box__half flip-box__half--bottom">
-        <span>{displayValue}</span>
-      </div>
-      {isAnyFlipping ? (
-        <>
-          <div className="flip-box__flap flip-box__flap--top">
-            <span>{displayValue}</span>
-          </div>
-          <div className="flip-box__flap flip-box__flap--bottom">
-            <span>{incomingValue}</span>
-          </div>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-function getLabel(state: TimerState, totalSeconds: number): string {
-  if (state === 'running') return 'RUN';
-  if (state === 'done') return 'END';
-  if (totalSeconds > 0) return 'SET';
-  return 'FOC';
+  ];
 }
 
 export default function App() {
   const { remainingSeconds, state, start, reset } = useTimer();
-  const prefersReducedMotion = usePrefersReducedMotion();
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    if (typeof window === 'undefined') {
-      return 'dark';
-    }
-
-    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return savedTheme === 'light' ? 'light' : 'dark';
-  });
+  const [viewMode, setViewMode] = useState<ViewMode>('setup');
+  const [promptDrafts, setPromptDrafts] = useState<PromptDraft[]>(() => [createPromptDraft()]);
+  const [sessionPages, setSessionPages] = useState<SessionPage[]>([]);
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [totalSeconds, setTotalSeconds] = useState(0);
-  const [goal, setGoal] = useState('');
   const [dragPreviewMinutes, setDragPreviewMinutes] = useState(0);
   const [isDialDragging, setIsDialDragging] = useState(false);
-  const [isCompletionDismissed, setIsCompletionDismissed] = useState(false);
-  const completionAutoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const completionCloseButtonRef = useRef<HTMLButtonElement | null>(null);
-  const isCompletionModalOpen = state === 'done' && !isCompletionDismissed;
-
-  const clearCompletionTimer = useCallback(() => {
-    if (completionAutoCloseTimerRef.current !== null) {
-      clearTimeout(completionAutoCloseTimerRef.current);
-      completionAutoCloseTimerRef.current = null;
-    }
-  }, []);
-
-  const closeCompletionModal = useCallback(() => {
-    clearCompletionTimer();
-    setIsCompletionDismissed(true);
-  }, [clearCompletionTimer]);
+  const [backgroundSource, setBackgroundSource] = useState<string | null>(null);
+  const [draggedPromptId, setDraggedPromptId] = useState<string | null>(null);
+  const [dropTargetPromptId, setDropTargetPromptId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadedBackgroundUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     installAudioUnlock();
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', themeMode);
-    window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
-  }, [themeMode]);
-
-  useEffect(() => {
-    if (!isCompletionModalOpen) {
-      clearCompletionTimer();
-      return;
-    }
-
-    completionCloseButtonRef.current?.focus();
-    completionAutoCloseTimerRef.current = setTimeout(() => {
-      setIsCompletionDismissed(true);
-      completionAutoCloseTimerRef.current = null;
-    }, 4000);
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        closeCompletionModal();
+    return () => {
+      if (uploadedBackgroundUrlRef.current) {
+        URL.revokeObjectURL(uploadedBackgroundUrlRef.current);
       }
     };
+  }, []);
 
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      window.removeEventListener('keydown', handleEscape);
-      clearCompletionTimer();
-    };
-  }, [isCompletionModalOpen, closeCompletionModal, clearCompletionTimer]);
+  const resetTimerPanel = useCallback(() => {
+    reset();
+    setTotalSeconds(0);
+    setDragPreviewMinutes(0);
+    setIsDialDragging(false);
+  }, [reset]);
 
   const handleDragEnd = useCallback(
     (minutes: number) => {
       const seconds = minutes * 60;
-      setIsCompletionDismissed(false);
       setTotalSeconds(seconds);
       start(seconds);
     },
     [start],
   );
-
-  const handleReset = useCallback(() => {
-    closeCompletionModal();
-    reset();
-    setTotalSeconds(0);
-    setDragPreviewMinutes(0);
-    setIsDialDragging(false);
-    setIsCompletionDismissed(true);
-  }, [reset, closeCompletionModal]);
 
   const handleDragPreview = useCallback(
     ({ isDragging, minutes }: { isDragging: boolean; minutes: number }) => {
@@ -370,175 +115,380 @@ export default function App() {
     [],
   );
 
-  const isResetDisabled = state === 'idle' && totalSeconds === 0;
-  const handleThemeToggle = useCallback(() => {
-    setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  const handlePromptChange = useCallback((id: string, nextText: string) => {
+    setPromptDrafts((prev) =>
+      prev.map((draft) => (draft.id === id ? { ...draft, text: nextText } : draft)),
+    );
   }, []);
 
-  const statusText =
-    state === 'running'
-      ? 'Focus session in progress.'
-      : state === 'done'
-        ? 'Session complete. Nice work.'
-        : 'Rotate the dial to set focus time.';
+  const handleAddPrompt = useCallback(() => {
+    setPromptDrafts((prev) => [...prev, createPromptDraft()]);
+  }, []);
 
-  const label = getLabel(state, totalSeconds);
-  const previewSeconds = isDialDragging ? dragPreviewMinutes * 60 : remainingSeconds;
-  const shouldShowPlaceholder = state === 'idle' && totalSeconds === 0 && !isDialDragging;
-  const displayMins = shouldShowPlaceholder
-    ? '--'
-    : pad(Math.floor(previewSeconds / 60));
-  const displaySecs = shouldShowPlaceholder
-    ? '--'
-    : pad(previewSeconds % 60);
-  const trimmedGoal = goal.trim();
-  const completionDescription = trimmedGoal
-    ? `Goal complete: ${trimmedGoal}`
-    : 'Session complete. Take a short break and start the next round.';
-  const shouldAnimateClock = !prefersReducedMotion && !isDialDragging;
-  const renderThemeToggleButton = () => (
-    <button
-      type="button"
-      className="theme-toggle-button"
-      onClick={handleThemeToggle}
-      aria-label={`Switch to ${themeMode === 'dark' ? 'light' : 'dark'} mode`}
-      title={themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-    >
-      <svg className="theme-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
-        {themeMode === 'dark' ? (
-          <>
-            <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-            <path
-              d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-            />
-          </>
-        ) : (
-          <path
-            d="M20.2 13.3A8.6 8.6 0 1 1 10.7 3.8a7 7 0 0 0 9.5 9.5Z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-      </svg>
-    </button>
+  const handleRemovePrompt = useCallback((id: string) => {
+    setPromptDrafts((prev) => {
+      if (prev.length === 1) {
+        return prev;
+      }
+
+      return prev.filter((draft) => draft.id !== id);
+    });
+  }, []);
+
+  const reorderPromptDrafts = useCallback((sourceId: string, targetId: string) => {
+    setPromptDrafts((prev) => {
+      const sourceIndex = prev.findIndex((draft) => draft.id === sourceId);
+      const targetIndex = prev.findIndex((draft) => draft.id === targetId);
+
+      if (sourceIndex === -1 || targetIndex === -1 || sourceIndex === targetIndex) {
+        return prev;
+      }
+
+      const next = [...prev];
+      const [moved] = next.splice(sourceIndex, 1);
+      next.splice(targetIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const clearPromptDragState = useCallback(() => {
+    setDraggedPromptId(null);
+    setDropTargetPromptId(null);
+  }, []);
+
+  const handlePromptDragStart = useCallback(
+    (event: React.DragEvent<HTMLElement>, id: string) => {
+      setDraggedPromptId(id);
+      setDropTargetPromptId(id);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', id);
+    },
+    [],
   );
 
+  const handlePromptDragOver = useCallback(
+    (event: React.DragEvent<HTMLElement>, targetId: string) => {
+      if (!draggedPromptId || draggedPromptId === targetId) {
+        return;
+      }
+
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+
+      if (dropTargetPromptId !== targetId) {
+        setDropTargetPromptId(targetId);
+      }
+    },
+    [draggedPromptId, dropTargetPromptId],
+  );
+
+  const handlePromptDrop = useCallback(
+    (event: React.DragEvent<HTMLElement>, targetId: string) => {
+      event.preventDefault();
+      const sourceId = draggedPromptId ?? event.dataTransfer.getData('text/plain');
+
+      if (!sourceId || sourceId === targetId) {
+        clearPromptDragState();
+        return;
+      }
+
+      reorderPromptDrafts(sourceId, targetId);
+      clearPromptDragState();
+    },
+    [clearPromptDragState, draggedPromptId, reorderPromptDrafts],
+  );
+
+  const startSession = useCallback(() => {
+    const normalizedPrompts = promptDrafts
+      .map((draft) => draft.text.trim())
+      .filter((text) => text.length > 0);
+
+    const pages = buildSessionPages(normalizedPrompts);
+    setSessionPages(pages);
+    setCurrentPageIndex(0);
+    resetTimerPanel();
+    setViewMode('session');
+  }, [promptDrafts, resetTimerPanel]);
+
+  const goToPage = useCallback(
+    (nextIndex: number) => {
+      if (nextIndex < 0 || nextIndex >= sessionPages.length) {
+        return;
+      }
+
+      resetTimerPanel();
+      setCurrentPageIndex(nextIndex);
+    },
+    [resetTimerPanel, sessionPages.length],
+  );
+
+  const returnToSetup = useCallback(() => {
+    resetTimerPanel();
+    setViewMode('setup');
+    setCurrentPageIndex(0);
+  }, [resetTimerPanel]);
+
+  const handleBackgroundSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+
+    if (!file) {
+      return;
+    }
+
+    if (uploadedBackgroundUrlRef.current) {
+      URL.revokeObjectURL(uploadedBackgroundUrlRef.current);
+    }
+
+    const nextUrl = URL.createObjectURL(file);
+    uploadedBackgroundUrlRef.current = nextUrl;
+    setBackgroundSource(nextUrl);
+    event.target.value = '';
+  }, []);
+
+  const currentPage = sessionPages[currentPageIndex] ?? null;
+  const promptPageCount = sessionPages.filter((page) => page.kind === 'prompt').length;
+  const previewSeconds = isDialDragging ? dragPreviewMinutes * 60 : remainingSeconds;
+  const shouldShowPlaceholder = state === 'idle' && totalSeconds === 0 && !isDialDragging;
+  const displayMins = shouldShowPlaceholder ? '--' : pad(Math.floor(previewSeconds / 60));
+  const displaySecs = shouldShowPlaceholder ? '--' : pad(previewSeconds % 60);
+  const overlayPanelClassName =
+    'rounded-3xl border border-border/35 bg-background/24 shadow-sm backdrop-blur-sm';
+  const blackHighlightTitleClassName = 'session-highlight session-highlight--title';
+  const blackHighlightBodyClassName = 'session-highlight session-highlight--body';
+  const timerCardClassName =
+    `w-full min-h-[22rem] ${overlayPanelClassName} sm:min-h-[24rem] lg:min-h-[60vh] lg:w-[360px]`;
+
+  useEffect(() => {
+    if (viewMode !== 'session') {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        if (currentPageIndex < sessionPages.length - 1) {
+          event.preventDefault();
+          goToPage(currentPageIndex + 1);
+        }
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (currentPageIndex === 0) {
+          returnToSetup();
+          return;
+        }
+
+        goToPage(currentPageIndex - 1);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [currentPageIndex, goToPage, returnToSetup, sessionPages.length, viewMode]);
+
   return (
-    <div className="app-shell">
-      <div className="app-outer">
-        <main className="app-frame">
-          <div className="theme-toggle-row theme-toggle-row--desktop">
-            {renderThemeToggleButton()}
-          </div>
-
-          <div className="goal-input-group goal-input-group--mobile">
-            <input
-              id="timer-goal"
-              className="goal-input"
-              type="text"
-              value={goal}
-              onChange={(event) => setGoal(event.target.value)}
-              placeholder="Write your goal"
-              maxLength={80}
-            />
-          </div>
-
-          {/* Flip-clock header */}
-          <div className="flip-header" role="timer" aria-live="polite" aria-label="Timer display">
-            <FlipBox value={label} wide animate={false} plain />
-            <FlipBox value={displayMins} animate={shouldAnimateClock} splitDigits />
-            <FlipBox value={displaySecs} animate={shouldAnimateClock} splitDigits />
-          </div>
-
-          <div className="timer-layout">
-            <section className="timer-layout__dial" aria-label="Dial controls">
-              {/* Dial */}
-              <AnalogDial
-                remainingSeconds={remainingSeconds}
-                totalSeconds={totalSeconds}
-                timerState={state}
-                onDragEnd={handleDragEnd}
-                onDragPreview={handleDragPreview}
-              />
-
-              {/* Reset */}
-              <div className="reset-button-wrap reset-button-wrap--mobile">
-                <div className="dial-action-row">
-                  <ResetButton onClick={handleReset} disabled={isResetDisabled} />
-                  <div className="theme-toggle-row theme-toggle-row--mobile">
-                    {renderThemeToggleButton()}
-                  </div>
-                </div>
+    <div
+      className="app-shell"
+      style={{
+        backgroundImage: backgroundSource ? `url(${backgroundSource})` : 'none',
+      }}
+    >
+      {viewMode === 'setup' ? (
+        <main className="mx-auto flex min-h-[calc(100vh-2rem)] w-full max-w-5xl items-center justify-center px-4 py-10 sm:px-6">
+          <section className={`w-full max-w-4xl p-6 sm:p-8 ${overlayPanelClassName}`}>
+            <header className="mb-10 flex items-start justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-medium text-foreground">
+                  발제문을 입력해주세요
+                </h1>
               </div>
-            </section>
 
-            <section className="timer-layout__info" aria-label="Timer status">
-              <div className="goal-input-group goal-input-group--tablet">
+              <div className="flex items-center gap-2">
                 <input
-                  id="timer-goal-tablet"
-                  className="goal-input"
-                  type="text"
-                  value={goal}
-                  onChange={(event) => setGoal(event.target.value)}
-                  placeholder="Write your goal"
-                  maxLength={80}
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleBackgroundSelect}
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="배경 이미지 선택"
+                >
+                  <ImagePlus />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={handleAddPrompt}
+                  aria-label="발제문 추가"
+                >
+                  <Plus />
+                </Button>
               </div>
+            </header>
 
-              <div className="tablet-time" role="timer" aria-live="polite" aria-label="Remaining time">
-                <FlipBox value={label} wide animate={false} plain />
-                <FlipBox value={displayMins} animate={shouldAnimateClock} splitDigits />
-                <FlipBox value={displaySecs} animate={shouldAnimateClock} splitDigits />
-              </div>
+            <div className="space-y-5">
+              {promptDrafts.map((draft, index) => (
+                <div
+                  key={draft.id}
+                  className={cn(
+                    'space-y-3 rounded-2xl transition-opacity',
+                    draggedPromptId === draft.id && 'opacity-55',
+                    dropTargetPromptId === draft.id &&
+                      draggedPromptId !== draft.id &&
+                      'ring-1 ring-foreground/20',
+                  )}
+                  onDragOver={(event) => handlePromptDragOver(event, draft.id)}
+                  onDrop={(event) => handlePromptDrop(event, draft.id)}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        draggable
+                        onDragStart={(event) => handlePromptDragStart(event, draft.id)}
+                        onDragEnd={clearPromptDragState}
+                        className="inline-flex size-7 cursor-grab items-center justify-center text-muted-foreground transition-colors hover:text-foreground active:cursor-grabbing"
+                        aria-label={`발제문 ${index + 1} 드래그해서 순서 변경`}
+                      >
+                        <GripVertical className="size-4" />
+                      </button>
 
-              {/* Status */}
-              <div className="status-line">
-                <p className="status-message" data-state={state}>
-                  {statusText}
-                </p>
-              </div>
+                      <span className="text-sm text-muted-foreground">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                    </div>
 
-              <div className="reset-button-wrap reset-button-wrap--tablet">
-                <ResetButton onClick={handleReset} disabled={isResetDisabled} />
-              </div>
-            </section>
-          </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemovePrompt(draft.id)}
+                        disabled={promptDrafts.length === 1}
+                        aria-label={`발제문 ${index + 1} 삭제`}
+                      >
+                        <Minus />
+                      </Button>
+                    </div>
+                  </div>
 
-        </main>
-      </div>
+                  <Textarea
+                    value={draft.text}
+                    onChange={(event) => handlePromptChange(draft.id, event.target.value)}
+                    placeholder="질문이나 문장을 입력하세요"
+                    rows={6}
+                    className="text-lg leading-8 sm:text-xl sm:leading-9"
+                  />
+                </div>
+              ))}
+            </div>
 
-      {isCompletionModalOpen ? (
-        <div className="completion-modal-backdrop" role="presentation">
-          <section
-            className="completion-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="completion-modal-title"
-            aria-describedby="completion-modal-description"
-          >
-            <h2 id="completion-modal-title" className="completion-modal-title">
-              Timer<br />complete
-            </h2>
-            <p id="completion-modal-description" className="completion-modal-description">
-              {completionDescription}
-            </p>
-            <button
-              ref={completionCloseButtonRef}
-              type="button"
-              className="completion-modal-button"
-              onClick={closeCompletionModal}
-            >
-              OK
-            </button>
+            <div className="mt-10 flex justify-end">
+              <Button type="button" size="lg" onClick={startSession}>
+                시작
+              </Button>
+            </div>
           </section>
-        </div>
+        </main>
+      ) : currentPage ? (
+        <main className="mx-auto grid min-h-[calc(100vh-2rem)] w-full max-w-6xl gap-5 px-4 py-5 sm:gap-8 sm:px-6 sm:py-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-center">
+          <section className="flex min-h-0 flex-col justify-between py-1 sm:min-h-[46vh] sm:py-2 lg:min-h-[60vh]">
+            <div className="flex min-h-5 items-center justify-between gap-4">
+              {currentPage.kind === 'prompt' ? (
+                <span className="text-sm font-medium text-foreground/85">
+                  {currentPage.promptNumber} / {promptPageCount}
+                </span>
+              ) : <span />}
+            </div>
+
+            <div className="space-y-4 py-5 sm:space-y-5 sm:py-8 lg:py-12">
+              {currentPage.kind === 'prompt' ? null : (
+                <h1 className={`${blackHighlightTitleClassName} text-xl font-medium text-white sm:text-2xl`}>
+                  {currentPage.title}
+                </h1>
+              )}
+
+              {currentPage.body ? (
+                <p className="session-copy max-w-[68ch] text-xl leading-9 sm:text-2xl sm:leading-10">
+                  <span className={`${blackHighlightBodyClassName} text-white`}>
+                    {currentPage.body}
+                  </span>
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  if (currentPageIndex === 0) {
+                    returnToSetup();
+                    return;
+                  }
+
+                  goToPage(currentPageIndex - 1);
+                }}
+              >
+                이전
+              </Button>
+
+              <Button
+                type="button"
+                onClick={() => goToPage(currentPageIndex + 1)}
+                disabled={currentPageIndex === sessionPages.length - 1}
+              >
+                다음
+              </Button>
+            </div>
+          </section>
+
+          <aside className="flex items-center lg:justify-self-end">
+            <Card className={timerCardClassName}>
+              <CardContent className="pt-6">
+                <div className="timer-readout" role="timer" aria-live="polite" aria-label="남은 시간">
+                  <span>{displayMins}</span>
+                  <span className="timer-readout__colon">:</span>
+                  <span>{displaySecs}</span>
+                </div>
+
+                <div className="timer-dial-wrap">
+                  <AnalogDial
+                    remainingSeconds={remainingSeconds}
+                    totalSeconds={totalSeconds}
+                    timerState={state}
+                    onDragEnd={handleDragEnd}
+                    onDragPreview={handleDragPreview}
+                  />
+                </div>
+              </CardContent>
+
+              <CardFooter className="justify-center border-t-0 bg-transparent pt-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={resetTimerPanel}
+                  disabled={state === 'idle' && totalSeconds === 0}
+                >
+                  리셋
+                </Button>
+              </CardFooter>
+            </Card>
+          </aside>
+        </main>
       ) : null}
     </div>
   );

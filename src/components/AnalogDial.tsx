@@ -115,7 +115,7 @@ export function AnalogDial({
       height={SIZE}
       viewBox={`0 0 ${SIZE} ${SIZE}`}
       className={`dial-svg${isInteractive ? '' : ' is-locked'}`}
-      aria-label="Pomodoro dial timer"
+      aria-label="Session timer dial"
     >
       <defs>
         {/* Metallic knob */}
